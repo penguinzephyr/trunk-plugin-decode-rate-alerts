@@ -8,7 +8,7 @@ use std::{
 use lettre::{Message, SmtpTransport, Transport, message::Mailbox, transport::smtp::authentication::Credentials};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use trunk_recorder_plugin::{Host, Manifest, NoConfig, Plugin, Setup, Status, topic};
+use trunk_recorder_plugin::{Host, Manifest, NoConfig, Plugin, Setup, Status, Topic};
 
 const PUSHOVER_URL: &str = "https://api.pushover.net/1/messages.json";
 
@@ -84,7 +84,7 @@ impl Plugin for DecodeRateNotifications {
         Manifest {
             name: "Decode Rate Notifications".into(),
             description: "Sends decode-rate alerts through Pushover, webhooks, or email".into(),
-            subscribe: vec![topic::STATUS.into()],
+            subscribe: vec![Topic::Status],
             ..trunk_recorder_plugin::manifest!()
         }
     }
@@ -140,7 +140,8 @@ impl Plugin for DecodeRateNotifications {
 
     fn status(&mut self, status: Status) {
         for system in status.systems {
-            let site = if system.site_name.is_empty() { system.short_name.clone() } else { format!("{} / {}", system.short_name, system.site_name) };
+            let scope = &system.scope;
+            let site = if scope.site_name.is_empty() { scope.short_name.clone() } else { format!("{} / {}", scope.short_name, scope.site_name) };
             let now_below = system.decode_rate < self.config.threshold;
             let state = self.low_rate.entry(site.clone()).or_default();
 
