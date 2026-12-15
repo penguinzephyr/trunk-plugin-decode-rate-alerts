@@ -6,7 +6,7 @@ The plugin listens to periodic `status` events and tracks each system site indep
 
 ## Requirements
 
-- Trunk Recorder Pro with local plugins enabled
+- Trunk Recorder Pro with local plugins enabled (built against SDK 0.23.0 for Trunk Recorder Pro 0.7.2)
 - At least one configured notification route
 - Rust and Cargo, if building from source
 
@@ -83,7 +83,7 @@ Build the release executable with:
 cargo build --release
 ```
 
-The executable is written to `target/release/pushover-notifications` (or `pushover-notifications.exe` on Windows). The Trunk Recorder plugin release workflow builds platform packages when a version tag such as `v0.1.0` is pushed.
+The executable is written to `target/release/decode-rate-notifications` (or `decode-rate-notifications.exe` on Windows). The Trunk Recorder plugin release workflow builds platform packages when a version tag such as `v0.2.1` is pushed.
 
 ## License
 

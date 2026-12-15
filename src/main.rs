@@ -8,7 +8,7 @@ use std::{
 use lettre::{Message, SmtpTransport, Transport, message::Mailbox, transport::smtp::authentication::Credentials};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use trunk_recorder_plugin::{Host, Manifest, NoConfig, Plugin, Setup, Status, Topic};
+use trunk_recorder_plugin::{Host, Manifest, NoConfig, Plugin, Setup, SiteScope, Status, Topic};
 
 const PUSHOVER_URL: &str = "https://api.pushover.net/1/messages.json";
 
@@ -69,11 +69,48 @@ struct LowRateState {
     alerted: bool,
 }
 
+#[derive(Hash, Eq, PartialEq)]
+enum SiteKey {
+    Id(u32, u32),
+    // Older status messages may omit IDs.
+    Name(String, String),
+}
+
+#[derive(Default)]
+struct SiteTimers(HashMap<SiteKey, LowRateState>);
+
+#[derive(Debug, PartialEq)]
+enum Event {
+    Low,
+    Recovery,
+}
+
+impl SiteTimers {
+    fn update(&mut self, scope: &SiteScope, rate: f64, config: &Config, now: Instant) -> Option<Event> {
+        let key = if scope.system_id != 0 && scope.site_id != 0 {
+            SiteKey::Id(scope.system_id, scope.site_id)
+        } else {
+            SiteKey::Name(scope.short_name.clone(), scope.site_name.clone())
+        };
+        if rate < config.threshold {
+            let state = self.0.entry(key).or_default();
+            let since = *state.below_since.get_or_insert(now);
+            if !state.alerted && now.duration_since(since) >= Duration::from_secs(config.alert_after_minutes.saturating_mul(60)) {
+                state.alerted = true;
+                return Some(Event::Low);
+            }
+        } else if self.0.remove(&key).is_some_and(|state| state.alerted) && config.notify_recovery {
+            return Some(Event::Recovery);
+        }
+        None
+    }
+}
+
 struct DecodeRateNotifications {
     host: Host,
     config: Config,
     /// Per-site low-rate timer and whether its alert has already been sent.
-    low_rate: HashMap<String, LowRateState>,
+    low_rate: SiteTimers,
 }
 
 impl Plugin for DecodeRateNotifications {
@@ -135,49 +172,23 @@ impl Plugin for DecodeRateNotifications {
             return Err("decode rate threshold must be a positive number".into());
         }
 
-        Ok(Self { host, config, low_rate: HashMap::new() })
+        Ok(Self { host, config, low_rate: SiteTimers::default() })
     }
 
     fn status(&mut self, status: Status) {
         for system in status.systems {
             let scope = &system.scope;
+            let Some(event) = self.low_rate.update(scope, system.decode_rate, &self.config, Instant::now()) else { continue };
             let site = if scope.site_name.is_empty() { scope.short_name.clone() } else { format!("{} / {}", scope.short_name, scope.site_name) };
-            let now_below = system.decode_rate < self.config.threshold;
-            let state = self.low_rate.entry(site.clone()).or_default();
-
-            if now_below {
-                let below_since = *state.below_since.get_or_insert_with(Instant::now);
-                if !state.alerted && below_since.elapsed() >= Duration::from_secs(self.config.alert_after_minutes.saturating_mul(60)) {
-                    state.alerted = true;
-                    let message = format!("{site} decode rate is {:.1} messages/s (below {:.1})", system.decode_rate, self.config.threshold);
-                    send_notifications(
-                        self.host.clone(),
-                        self.config.clone(),
-                        "low_rate",
-                        site.clone(),
-                        system.decode_rate,
-                        self.config.threshold,
-                        "Decode rate is low",
-                        message,
-                    );
-                }
-            } else {
-                let should_notify_recovery = state.alerted && self.config.notify_recovery;
-                *state = LowRateState::default();
-                if should_notify_recovery {
-                    let message = format!("{site} decode rate recovered to {:.1} messages/s", system.decode_rate);
-                    send_notifications(
-                        self.host.clone(),
-                        self.config.clone(),
-                        "recovery",
-                        site,
-                        system.decode_rate,
-                        self.config.threshold,
-                        "Decode rate recovered",
-                        message,
-                    );
-                }
-            }
+            let (kind, title, message) = match event {
+                Event::Low => (
+                    "low_rate",
+                    "Decode rate is low",
+                    format!("{site} decode rate is {:.1} messages/s (below {:.1})", system.decode_rate, self.config.threshold),
+                ),
+                Event::Recovery => ("recovery", "Decode rate recovered", format!("{site} decode rate recovered to {:.1} messages/s", system.decode_rate)),
+            };
+            send_notifications(self.host.clone(), self.config.clone(), kind, site, system.decode_rate, self.config.threshold, title, message);
         }
     }
 }
@@ -292,4 +303,49 @@ struct PushoverResponse {
 
 fn main() {
     trunk_recorder_plugin::run::<DecodeRateNotifications>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delay_restarts_after_a_brief_dip_and_alerts_once() {
+        let mut timers = SiteTimers::default();
+        let start = Instant::now();
+        let mut sample = |secs, rate| timers.update(&SiteScope::default(), rate, &Config::default(), start + Duration::from_secs(secs));
+        assert_eq!(sample(0, 1.), None);
+        assert_eq!(sample(299, 5.), None);
+        assert_eq!(sample(300, 1.), None);
+        assert_eq!(sample(599, 1.), None);
+        assert_eq!(sample(600, 1.), Some(Event::Low));
+        assert_eq!(sample(601, 0.), None);
+        assert_eq!(sample(602, 5.), Some(Event::Recovery));
+        assert_eq!(sample(603, 6.), None);
+    }
+
+    #[test]
+    fn silent_recovery_rearms_immediate_alerts() {
+        let mut timers = SiteTimers::default();
+        let config = Config { alert_after_minutes: 0, notify_recovery: false, ..Default::default() };
+        let mut sample = |rate| timers.update(&SiteScope::default(), rate, &config, Instant::now());
+        assert_eq!(sample(1.), Some(Event::Low));
+        assert_eq!(sample(5.), None);
+        assert_eq!(sample(1.), Some(Event::Low));
+    }
+
+    #[test]
+    fn sites_with_matching_names_have_independent_timers() {
+        let mut timers = SiteTimers::default();
+        let start = Instant::now();
+        let mut sample = |system_id, site_id, secs| {
+            let site = SiteScope { system_id, site_id, site_name: "North".into(), ..Default::default() };
+            timers.update(&site, 0., &Config::default(), start + Duration::from_secs(secs))
+        };
+        assert_eq!(sample(1, 1, 0), None);
+        assert_eq!(sample(1, 2, 300), None);
+        assert_eq!(sample(2, 1, 300), None);
+        assert_eq!(sample(1, 1, 300), Some(Event::Low));
+        assert_eq!(sample(1, 2, 600), Some(Event::Low));
+    }
 }
