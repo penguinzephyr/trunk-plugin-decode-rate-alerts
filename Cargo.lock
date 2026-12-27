@@ -76,7 +76,7 @@ dependencies = [
 
 [[package]]
 name = "decode-rate-notifications"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "lettre",
  "schemars",
@@ -749,9 +749,9 @@ dependencies = [
 
 [[package]]
 name = "trunk-recorder-plugin"
-version = "0.23.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "deee58578af5c40d485feed45b09193de02beb86282dbe8518bb1a36e0f9107e"
+checksum = "fd2a2178d869819c4155c9dca24313c900dafd9499c11e6ebe5978967f2563d4"
 dependencies = [
  "schemars",
  "serde",

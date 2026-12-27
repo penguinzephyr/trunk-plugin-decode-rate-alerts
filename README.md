@@ -6,7 +6,7 @@ The plugin listens to periodic `status` events and tracks each system site indep
 
 ## Requirements
 
-- Trunk Recorder Pro with local plugins enabled (built against SDK 0.23.0 for Trunk Recorder Pro 0.7.2)
+- Trunk Recorder Pro with local plugins enabled and plugin API 2 support. This release uses SDK 0.27.0 for Trunk Recorder Pro 0.8.6. For API 1 recorders, use [v0.2.1](https://github.com/penguinzephyr/trunk-plugin-decode-rate-alerts/releases/tag/v0.2.1).
 - At least one configured notification route
 - Rust and Cargo, if building from source
 
@@ -83,7 +83,7 @@ Build the release executable with:
 cargo build --release
 ```
 
-The executable is written to `target/release/decode-rate-notifications` (or `decode-rate-notifications.exe` on Windows). The Trunk Recorder plugin release workflow builds platform packages when a version tag such as `v0.2.1` is pushed.
+The executable is written to `target/release/decode-rate-notifications` (or `decode-rate-notifications.exe` on Windows). The Trunk Recorder plugin release workflow builds platform packages when a version tag such as `v0.2.2` is pushed.
 
 ## License
 
